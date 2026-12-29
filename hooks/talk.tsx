@@ -2,13 +2,20 @@ import type { RenderElement } from 'claude-code'
 
 import type { Agent, Line, Talk } from '../types'
 import { statusName, thinking } from './agents'
+import { short } from './data'
 import type { Act, Ui } from './view'
 
 /** An agent's conversation in the panel itself, for one the app does not show in its main view. */
 export function conversation(ui: Ui, talk: Talk, agent: Agent | undefined, act: Act): RenderElement {
   const { Box, Text, Button, Markdown } = ui
+  const spent = Object.values(agent?.days ?? {}).reduce((sum, count) => sum + count, 0)
   const about =
-    agent && [thinking(agent), agent.type, agent.status === 'running' ? 'działa' : statusName(agent.status)]
+    agent && [
+      thinking(agent),
+      agent.type,
+      spent > 0 && `${short(spent)} tok.`,
+      agent.status === 'running' ? 'działa' : statusName(agent.status),
+    ]
   const step = (one: Extract<Line, { kind: 'did' }>) => (
     <Text size="footnote" dimColor={!one.isFailed} color={one.isFailed ? 'error' : undefined} wrap="end">
       {one.tool}{one.text === '' ? '' : `: ${one.text}`}

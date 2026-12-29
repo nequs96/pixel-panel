@@ -1,19 +1,22 @@
 import type { Elements, RenderElement } from 'claude-code'
 
 import type { Agent, Board, Kind, Limit, Remote, Task } from '../types'
-import { statusName, thinking } from './agents'
+import { hasEnded, statusName, thinking, tokensText } from './agents'
 import { bar, dot, icon, strip } from './art'
 import {
   activityOf,
   activityText,
   baseName,
   countdown,
+  dayName,
+  dayOf,
   grouped,
   kindName,
   levelOf,
   modeName,
   modelName,
   partsOf,
+  short,
   shortfall,
 } from './data'
 
@@ -35,6 +38,12 @@ export type Act = {
   /** From a conversation in the panel to the panel. */
   back: () => void
   toggleAgents: () => void
+  toggleTasks: () => void
+  toggleEnded: () => void
+  /** Shows a long list whole, or its first few again: of what is at work, and of what has ended. */
+  toggleAll: () => void
+  toggleAllTasks: () => void
+  toggleAllEnded: () => void
 }
 
 /** The column's width in cells where the pane is wider than a column should be. */
@@ -45,9 +54,9 @@ const COLUMN = 58
  */
 const CELL = 8
 const PIXEL = 2.9
-/** How many of what runs is listed, and of agents that ended. The figures above count the rest. */
+/** How many agents at work, and how many commands, are listed before a button shows the rest, and how much of what has ended. */
 const LISTED = 6
-const ENDED = 4
+const ENDED = 5
 
 const NAMES: Record<Kind, string> = { talk: 'Rozmowa', tools: 'Narzędzia', rules: 'Instrukcje' }
 /** What the button beside it does not say by itself. */
@@ -171,34 +180,58 @@ export function panel(ui: Ui, board: Board, act: Act, columns: number, viewed?: 
       </Box>
     )
   }
-  const task = (one: Task) => (
-    <Box key={`task-${one.id}`} justifyContent="space-between" alignItems="center" gap="md">
-      <Box flexDirection="column" flexShrink={1}>
-        <Text wrap="end" dimColor={!one.isRunning}>{one.title}</Text>
-        <Text size="footnote" dimColor>{one.shell ?? kindName(one.kind)}{one.isRunning ? '' : ', zakończone'}</Text>
+  /** A command or another process, set as an agent is: the light, the name, and beneath it what it is. */
+  const process = (key: string, title: string, kind: string, isRunning: boolean, button?: RenderElement) => (
+    <Box key={key} justifyContent="space-between" alignItems="center" gap="sm">
+      <Box gap="sm" flexShrink={1}>
+        {Svg && (
+          <Box height={1} alignItems="center">
+            <Svg source={dot(isRunning)} alt="" width={8} height={8} />
+          </Box>
+        )}
+        <Box flexDirection="column" flexShrink={1}>
+          <Text wrap="end" dimColor={!isRunning}>{title}</Text>
+          <Text size="footnote" dimColor wrap="end">{kind}</Text>
+        </Box>
       </Box>
-      {one.isRunning && <Button key={`stop-${one.id}`} label="Stop" onPress={() => act.stop(one)} />}
+      {button}
     </Box>
   )
+  const task = (one: Task) =>
+    process(
+      `task-${one.id}`,
+      one.title,
+      one.shell ?? kindName(one.kind),
+      one.isRunning,
+      one.isRunning ? <Button key={`stop-${one.id}`} label="Stop" onPress={() => act.stop(one)} /> : undefined,
+    )
 
-  const working = board.agents.filter(agent => agent.status === 'running')
-  const ended = board.agents.filter(agent => agent.status !== 'running')
-  /** The model and how hard it thinks, then what the agent runs or says it does, or how it ended. */
-  const about = (one: Agent): string => {
+  const today = dayOf(board.now)
+  /** The model and how hard it thinks, and of one not at work its tokens on the day, and how it ended unless done. */
+  const about = (one: Agent, day: string): string =>
+    [
+      thinking(one) ?? one.type,
+      one.status === 'running' ? undefined : tokensText(one, day),
+      one.status === 'done' ? undefined : statusName(one.status),
+    ].filter(Boolean).join(' · ')
+  /** The tokens of an agent at work, first since the button beside it leaves little room, and what it runs or says it does. */
+  const doing = (one: Agent): string => {
     const commands = board.live.commands.filter(command => command.agentId === one.id)
     const latest = commands.at(-1)
+
     const now =
       latest === undefined
         ? one.doing
         : `${latest.shell}${commands.length > 1 ? ` ×${commands.length}` : ''}: ${latest.title}`
 
-    return [thinking(one) ?? one.type, one.status === 'running' ? now : statusName(one.status)].filter(Boolean).join(' · ')
+    return [tokensText(one, today), now].filter(Boolean).join(' · ')
   }
   // A Button round a Box is drawn without a frame, so the row itself is what is pressed. Its width is
   // given in cells: a frameless button is as wide as what it holds, and a long title would run on.
   const room = (isWide ? COLUMN : columns) - 7
-  const agent = (one: Agent) => {
+  const agent = (one: Agent, day: string) => {
     const isWorking = one.status === 'running'
+    const now = isWorking ? doing(one) : ''
 
     return (
       <Box key={`agent-${one.id}`} justifyContent="space-between" alignItems="center" gap="sm">
@@ -219,7 +252,8 @@ export function panel(ui: Ui, board: Board, act: Act, columns: number, viewed?: 
               >
                 {one.title}
               </Text>
-              <Text size="footnote" dimColor wrap="end">{about(one)}</Text>
+              <Text size="footnote" dimColor wrap="end">{about(one, day)}</Text>
+              {now !== '' && <Text size="footnote" dimColor wrap="end">{now}</Text>}
             </Box>
           </Box>
         </Button>
@@ -227,19 +261,86 @@ export function panel(ui: Ui, board: Board, act: Act, columns: number, viewed?: 
       </Box>
     )
   }
-  const hidden = Math.max(0, working.length - LISTED) + Math.max(0, ended.length - ENDED)
-  const agents = board.agents.length > 0 && (
+  /** A line that folds and unfolds the list beneath it. */
+  const fold = (key: string, name: string, count: number, isOpen: boolean, toggle: () => void, isTitle = false) => (
+    <Button key={key} label={`${isOpen ? 'Zwiń' : 'Rozwiń'}: ${name}`} plain onPress={toggle}>
+      <Box key={`${key}-line`} gap="sm">
+        <Text weight={isTitle ? 'semibold' : undefined} hover={{ underline: true }}>{isOpen ? '▾' : '▸'} {name}</Text>
+        <Text dimColor tabular>{count}</Text>
+      </Box>
+    </Button>
+  )
+  /** Under a list too long to show whole at first. */
+  const more = (key: string, count: number, limit: number, isAll: boolean, toggle: () => void) =>
+    count > limit && <Button key={key} label={isAll ? 'Pokaż mniej' : `Pokaż wszystkie (${count})`} onPress={toggle} />
+
+  const present = board.agents.filter(one => !hasEnded(one))
+  const agents = present.length > 0 && (
     <Box flexDirection="column" gap="sm">
-      <Button key="agents" label={board.isListOpen ? 'Zwiń agentów' : 'Rozwiń agentów'} plain onPress={act.toggleAgents}>
-        <Box key="agents-line" gap="sm">
-          <Text hover={{ underline: true }}>{board.isListOpen ? '▾' : '▸'} Agenci</Text>
-          <Text dimColor tabular>{board.agents.length}</Text>
-        </Box>
-      </Button>
+      {fold('agents', 'Agenci', present.length, board.isListOpen, act.toggleAgents)}
       {board.isListOpen && (
         <Box flexDirection="column" gap="sm" paddingLeft="md">
-          {[...working.slice(0, LISTED), ...ended.slice(0, ENDED)].map(agent)}
-          {hidden > 0 && <Text size="footnote" dimColor>i jeszcze {hidden}</Text>}
+          {present.slice(0, board.isAllShown ? undefined : LISTED).map(one => agent(one, today))}
+          {more('all', present.length, LISTED, board.isAllShown, act.toggleAll)}
+        </Box>
+      )}
+    </Box>
+  )
+  // What was left running, then what agents wait for this moment: together what the line above counts.
+  const processes = [
+    ...running.map(task),
+    ...board.live.commands.map(({ id, agentId, title, shell }) => {
+      const owner = board.agents.find(one => one.id === agentId)
+
+      return process(`command-${id}`, title, owner ? `${shell} · agent: ${owner.title}` : `${shell} · agent`, true)
+    }),
+  ]
+  const commands = processes.length > 0 && (
+    <Box flexDirection="column" gap="sm">
+      {fold('commands', 'Polecenia', processes.length, board.areTasksOpen, act.toggleTasks)}
+      {board.areTasksOpen && (
+        <Box flexDirection="column" gap="sm" paddingLeft="md">
+          {processes.slice(0, board.areAllTasksShown ? undefined : LISTED)}
+          {more('all-commands', processes.length, LISTED, board.areAllTasksShown, act.toggleAllTasks)}
+        </Box>
+      )}
+    </Box>
+  )
+  const spentToday = board.agents.reduce((sum, one) => sum + (one.days[today] ?? 0), 0)
+
+  /** What has ended, agents and tasks together, the last one first. */
+  const past = [
+    ...board.agents.filter(hasEnded).map(one => ({ at: one.endedAt ?? one.startedAt, agent: one, task: undefined })),
+    ...board.tasks.filter(one => !one.isRunning).map(one => ({ at: one.endedAt ?? board.now, agent: undefined, task: one })),
+  ]
+    .map(one => ({ ...one, day: dayOf(one.at) }))
+    .sort((a, b) => b.at - a.at)
+  const shown = past.slice(0, board.isAllEndedShown ? undefined : ENDED)
+  const day = (name: string) => {
+    const spent = past.reduce((sum, one) => sum + (one.day === name ? (one.agent?.days[name] ?? 0) : 0), 0)
+
+    const ofDay = shown.filter(one => one.day === name)
+    const tasks = ofDay.flatMap(one => (one.task ? [task(one.task)] : []))
+
+    return (
+      <Box key={`day-${name}`} flexDirection="column" gap="sm">
+        <Box justifyContent="space-between" alignItems="center" gap="sm">
+          <Text size="footnote" dimColor>{dayName(name, board.now)}</Text>
+          {spent > 0 && <Text size="footnote" dimColor tabular>{short(spent)} tokenów</Text>}
+        </Box>
+        {ofDay.flatMap(one => (one.agent ? [agent(one.agent, name)] : []))}
+        {tasks.length > 0 && <Text size="footnote" dimColor>Polecenia</Text>}
+        {tasks}
+      </Box>
+    )
+  }
+  const history = past.length > 0 && (
+    <Box flexDirection="column" gap="sm">
+      {fold('ended', 'Zakończone', past.length, board.isEndedOpen, act.toggleEnded, true)}
+      {board.isEndedOpen && (
+        <Box flexDirection="column" gap="md" paddingLeft="md">
+          {[...new Set(shown.map(one => one.day))].map(day)}
+          {more('all-ended', past.length, ENDED, board.isAllEndedShown, act.toggleAllEnded)}
         </Box>
       )}
     </Box>
@@ -289,12 +390,9 @@ export function panel(ui: Ui, board: Board, act: Act, columns: number, viewed?: 
             </Box>
           </Box>
           {viewed !== undefined && <Button key="to-main" label="‹ Wróć do głównej rozmowy" onPress={act.toMain} />}
+          {spentToday > 0 && row('Tokeny agentów dziś', short(spentToday))}
           {agents}
-          {running.slice(0, LISTED).map(task)}
-          {running.length > LISTED && (
-            <Text size="footnote" dimColor>i jeszcze {running.length - LISTED}</Text>
-          )}
-          {board.tasks.filter(one => !one.isRunning).map(task)}
+          {commands}
         </Box>
         {divider}
         <Box flexDirection="column" gap="sm">
@@ -316,6 +414,8 @@ export function panel(ui: Ui, board: Board, act: Act, columns: number, viewed?: 
           {model !== undefined && row('Model', model)}
           {board.permissionMode !== undefined && row('Uprawnienia', modeName(board.permissionMode))}
         </Box>
+        {history && divider}
+        {history}
         {divider}
         {board.note !== undefined && <Text color="warning">{board.note}</Text>}
         <Box flexDirection="column" gap="sm">

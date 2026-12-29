@@ -6,7 +6,7 @@ Panel aktywności do Claude Code, który stoi obok rozmowy. Od razu widać, ile 
 
 Kontekst jest tu lasem. Kolorowe drzewa to miejsce już zajęte, a blade zarysy to wolne. Lis biegnie do przodu, gdy rozmowa rośnie, truchta, kiedy Claude pracuje, i siada, kiedy skończy.
 
-![Panel w spoczynku i podczas pracy agentów](docs/panel.png)
+<img src="docs/panel.png" alt="Panel w spoczynku i podczas pracy agentów" width="750">
 
 *Podgląd z przykładowymi danymi.*
 
@@ -14,7 +14,8 @@ Kontekst jest tu lasem. Kolorowe drzewa to miejsce już zajęte, a blade zarysy 
 
 - **Kontekst:** ile tokenów jest zajętych z całego okna, np. `345 120 / 1 000 000`, i co je zajmuje.
 - **Limity:** 5-godzinny i tygodniowy, z czasem do resetu. Jeśli w obecnym tempie limit skończy się wcześniej, panel o tym uprzedza.
-- **W tle:** ilu agentów i ile poleceń teraz działa. Przy każdym agencie jest model, poziom rozumowania i to, co właśnie robi. Kliknięcie otwiera jego rozmowę.
+- **W tle:** ilu agentów i ile poleceń teraz działa oraz ile tokenów agenci zużyli dzisiaj. Przy każdym agencie jest model, poziom rozumowania, jego tokeny i to, co właśnie robi. Kliknięcie otwiera jego rozmowę. Polecenia, symulacje i inne procesy mają osobną listę.
+- **Zakończone:** osobna sekcja na dole, podzielona na dni, z tokenami każdego agenta i sumą dnia. „Pokaż wszystkie” rozwija całą listę.
 - **Środowisko:** Remote Control, folder, gałąź i zmiany w git, model i tryb uprawnień.
 - **Skróty:** przyciski do okienek Zmiany, Terminal i Zadania.
 
@@ -40,7 +41,9 @@ Potem zacznij nową rozmowę i wpisz `/panel`.
 
 `/panel` otwiera panel, a wpisane drugi raz go zamyka. Zostawiony otwarty wraca w nowej rozmowie przy pierwszej wiadomości.
 
-Listę agentów zwijasz i rozwijasz kliknięciem w „Agenci”. Rozmowa klikniętego agenta otwiera się w głównym oknie, a jeśli aplikacja jej nie pokaże, w samym panelu.
+Listy zwijasz i rozwijasz kliknięciem w „Agenci”, „Polecenia” i „Zakończone”. Rozmowa klikniętego agenta otwiera się w głównym oknie, a jeśli aplikacja jej nie pokaże, w samym panelu.
+
+Tokeny agenta to tekst wysłany mu pierwszy raz i to, co sam napisał. Ponowne odczyty z pamięci podręcznej nie są liczone. Dni i sumy dotyczą bieżącej rozmowy.
 
 ## Gdzie działa
 
@@ -71,7 +74,7 @@ Ostatnie polecenie rysuje cały panel w przeglądarce, pod adresem `http://127.0
 
 ## In English
 
-An activity panel for Claude Code that sits beside the chat. It shows how full the context window is (as a pixel forest that grows with the conversation), your 5-hour and weekly limits, running agents with their model and reasoning effort, background commands, and the session's environment. It works in the Code tab of the Claude app on Windows and macOS, and in the terminal with plain bars. The interface is in Polish.
+An activity panel for Claude Code that sits beside the chat. It shows how full the context window is (as a pixel forest that grows with the conversation), your 5-hour and weekly limits, running agents with their model, reasoning effort and tokens, finished work by day, background commands, and the session's environment. It works in the Code tab of the Claude app on Windows and macOS, and in the terminal with plain bars. The interface is in Polish.
 
 To install it, run this in Claude Code and then type `/panel` in a new session:
 

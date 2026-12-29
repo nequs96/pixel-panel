@@ -144,10 +144,12 @@ export function sessionOf(session: Json): {
   return { effort: text(session.effort), permissionMode: text(session.permissionMode), remote }
 }
 
+const stopped = (task: Task, now: number): Task => (task.isRunning ? { ...task, isRunning: false, endedAt: now } : task)
+
 /** The tasks after the engine listed the running ones. A task it no longer lists has ended. */
-export function merge(tasks: readonly Task[], running: readonly Task[]): Task[] {
+export function merge(tasks: readonly Task[], running: readonly Task[], now: number): Task[] {
   const live = new Set(running.map(task => task.id))
-  const ended = tasks.filter(task => !live.has(task.id)).map(task => ({ ...task, isRunning: false }))
+  const ended = tasks.filter(task => !live.has(task.id)).map(task => stopped(task, now))
   // The engine's list does not say which shell, so what was seen as a command started stays.
   const known = running.map(task => ({ ...tasks.find(one => one.id === task.id), ...task }))
 
@@ -157,12 +159,52 @@ export function merge(tasks: readonly Task[], running: readonly Task[]): Task[] 
 export const add = (tasks: readonly Task[], task: Task): Task[] =>
   trim([task, ...tasks.filter(one => one.id !== task.id)])
 
-export const end = (tasks: readonly Task[], id: string): Task[] =>
-  trim(tasks.map(task => (task.id === id ? { ...task, isRunning: false } : task)))
+export const end = (tasks: readonly Task[], id: string, now: number): Task[] =>
+  trim(tasks.map(task => (task.id === id ? stopped(task, now) : task)))
 
-/** Every running task, then the last two that ended. */
+/** How many that ended are kept, of tasks and of agents each. */
+export const KEPT = 100
+
+/** Every running task, then those that ended, the last one first. */
 function trim(tasks: readonly Task[]): Task[] {
-  return [...tasks.filter(task => task.isRunning), ...tasks.filter(task => !task.isRunning).slice(0, 2)]
+  const ended = tasks.filter(task => !task.isRunning).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))
+
+  return [...tasks.filter(task => task.isRunning), ...ended.slice(0, KEPT)]
+}
+
+/** The day a moment falls on, by the computer's own clock: `2026-12-29`. */
+export function dayOf(at: number): string {
+  const date = new Date(at)
+  const two = (part: number) => String(part).padStart(2, '0')
+
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+}
+
+const MONTHS = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia']
+
+/** `Dziś`, `Wczoraj`, `27 grudnia`. */
+export function dayName(day: string, now: number): string {
+  const today = new Date(now)
+  if (day === dayOf(now)) {
+    return 'Dziś'
+  }
+  // Noon, so that a day an hour shorter or longer than others changes nothing.
+  if (day === dayOf(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 12).getTime())) {
+    return 'Wczoraj'
+  }
+  const [, month, date] = day.split('-').map(Number)
+
+  return `${date} ${MONTHS[(month ?? 1) - 1]}`
+}
+
+/** `840`, `45,2 tys.`, `1,25 mln`. */
+export function short(count: number): string {
+  const said = (value: number, digits: number) => String(Number(value.toFixed(digits))).replace('.', ',')
+  if (count < 1000) {
+    return String(Math.round(count))
+  }
+
+  return count < 999_950 ? `${said(count / 1000, 1)} tys.` : `${said(count / 1_000_000, 2)} mln`
 }
 
 /** How much runs in the background now, by kind. A command counts whether its agent waits for it or not. */

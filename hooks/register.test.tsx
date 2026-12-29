@@ -2,8 +2,11 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { AgentInfo, On, SessionMessage } from 'claude-code'
 
-import { activityText, baseName, countdown, endedTask, grouped, levelOf, merge, modelName, overheadOf, partsOf, planLimits, shortfall } from './data'
-import { agentOf, linesOf, thinking, withAgents } from './agents'
+import {
+  activityText, baseName, countdown, dayName, dayOf, endedTask, grouped, levelOf, merge, modelName, overheadOf, partsOf, planLimits, short,
+  shortfall,
+} from './data'
+import { agentOf, linesOf, thinking, tokensText, withAgents } from './agents'
 import { strip } from './art'
 
 const NOW = Date.parse('2026-12-22T19:57:00Z')
@@ -81,6 +84,16 @@ const info = (id: string, more: Partial<AgentInfo> = {}): AgentInfo => ({
   lastRequest: { at: NOW, model: 'claude-opus-5-6', effort: 'high' },
   ...more,
 })
+/** So many tokens, and many more read again from the cache, which are not counted. */
+const usage = (tokens: number): AgentInfo['usage'] => [
+  {
+    model: 'claude-opus-5-6',
+    input_tokens: 100,
+    output_tokens: 200,
+    cache_creation_input_tokens: tokens - 300,
+    cache_read_input_tokens: 900_000,
+  },
+]
 const TALK: SessionMessage[] = [
   { role: 'user', text: 'Znajdź błąd.<system-reminder>dla modelu</system-reminder>', toolUses: [] },
   {
@@ -252,7 +265,7 @@ test('the dot counts agents and their commands as they come and go', SLOW, async
   const slow = $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Testy', agentId: 'a1' })
   await seen.settle()
   expect(await has(/^2 agentów · 2 bash$/)).toBe(true)
-  expect(await has(/^Opus 5\.6 · high · bash: Testy$/)).toBe(true)
+  expect(await has(/^bash: Testy$/)).toBe(true)
   expect(await has(/^Haiku 5\.5$/)).toBe(true)
 
   release()
@@ -272,7 +285,7 @@ test('the dot counts agents and their commands as they come and go', SLOW, async
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a1', reason: 'answer' })
   await seen.settle()
   expect(await has(/^1 agent · 1 bash$/)).toBe(true)
-  expect(await has(/^Opus 5\.6 · high · zakończony$/)).toBe(true)
+  expect(await has(/^Zakończone$|▾ Zakończone$/)).toBe(true)
   await ui.unmount()
 })
 
@@ -292,7 +305,7 @@ test('on Windows the folder is named right and PowerShell commands count too', S
   seen.held = new Promise(done => { release = done })
   const slow = $.tool.call({ tool: 'PowerShell', command: 'Get-ChildItem', agentId: 'a1' } as never)
   await seen.settle()
-  expect(await has(/^Opus 5\.6 · high · PowerShell: Get-ChildItem$/)).toBe(true)
+  expect(await has(/^PowerShell: Get-ChildItem$/)).toBe(true)
   release()
   await slow
   await ui.unmount()
@@ -318,7 +331,7 @@ test('the level shows once the first request tells it, and the looking ends with
   for (let i = 0; i < 4; i += 1) {
     await seen.wait()
   }
-  expect(await has(/^Opus 5\.6 · high · zakończony$/)).toBe(true)
+  expect(await has(/▾ Zakończone$/)).toBe(true)
   const asked = seen.looks
   for (let i = 0; i < 8; i += 1) {
     await seen.wait()
@@ -337,6 +350,9 @@ test('the agents fold and unfold, and the choice is kept', SLOW, async ($, on) =
   expect(await names()).toEqual(['Zadanie a1', 'Zadanie a2'])
   await ui.press({ key: 'agents' })
   await seen.settle()
+  expect(await names()).toEqual(['Zadanie a2'])
+  await ui.press({ key: 'ended' })
+  await seen.settle()
   expect(await names()).toEqual([])
 
   await enter($)
@@ -344,8 +360,78 @@ test('the agents fold and unfold, and the choice is kept', SLOW, async ($, on) =
   expect(await names()).toEqual([])
   await ui.press({ key: 'agents' })
   await seen.settle()
+  await ui.press({ key: 'ended' })
+  await seen.settle()
   expect(await names()).toEqual(['Zadanie a1', 'Zadanie a2'])
   await ui.unmount()
+})
+
+test('long lists open whole, and what has ended stands apart', SLOW, async ($, on) => {
+  const seen = world(on)
+  seen.agents = [
+    ...Array.from({ length: 8 }, (_, i) => info(`a${i + 1}`)),
+    ...Array.from({ length: 14 }, (_, i) => info(`a${i + 11}`, { status: 'completed', usage: usage(1000) })),
+  ]
+  await enter($)
+  await seen.settle()
+  const ui = await $.ui.mount(pane('desktop'))
+  const count = async () => (await ui.findAll({ type: 'Text', text: /^Zadanie a\d+$/ })).length
+  expect(await count()).toBe(6 + 5)
+  await ui.press({ key: 'all' })
+  await seen.settle()
+  expect(await count()).toBe(8 + 5)
+  await ui.press({ key: 'all-ended' })
+  await seen.settle()
+  expect(await count()).toBe(8 + 14)
+  expect(await ui.find({ type: 'Text', text: /^14 tys\. tokenów$/ })).toBeDefined()
+  await ui.press({ key: 'all-ended' })
+  await seen.settle()
+  expect(await count()).toBe(8 + 5)
+  await ui.unmount()
+})
+
+test('commands have a list of their own, with those agents wait for, and it folds', SLOW, async ($, on) => {
+  const seen = world(on)
+  seen.agents = [info('a1')]
+  await enter($)
+  await $.tool.call({ tool: 'Bash', command: 'python sym.py', description: 'Symulacja', run_in_background: true })
+  let release = () => {}
+  seen.held = new Promise(done => { release = done })
+  const slow = $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Testy', agentId: 'a1' })
+  await seen.settle()
+  const ui = await $.ui.mount(pane('desktop'))
+  const has = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  expect([await has(/▾ Polecenia$/), await has(/^Symulacja$/), await has(/^bash · agent: Zadanie a1$/)]).toEqual([true, true, true])
+  await ui.press({ key: 'commands' })
+  await seen.settle()
+  expect([await has(/▸ Polecenia$/), await has(/^Symulacja$/), await has(/^Zadanie a1$/)]).toEqual([true, false, true])
+  await enter($)
+  await seen.settle()
+  expect(await has(/^Symulacja$/)).toBe(false)
+  release()
+  await slow
+  await ui.unmount()
+})
+
+test('tokens count to the day they were used on', () => {
+  const day = 24 * HOUR
+  const at = (tokens: number, more: Partial<AgentInfo> = {}) => [agentOf(info('a1', { usage: usage(tokens), ...more }))]
+  const [today, tomorrow] = [dayOf(NOW), dayOf(NOW + day)]
+  const first = withAgents([], at(30_000), NOW)
+  const second = withAgents(first, at(45_200), NOW + day)
+  expect(second[0]?.days).toEqual({ [today]: 30_000, [tomorrow]: 15_200 })
+  expect(tokensText(second[0]!, tomorrow)).toBe('15,2 tys. z 45,2 tys. tok.')
+  // Reading the same again adds nothing, and a count that starts over goes on from where it was.
+  expect(withAgents(second, at(45_200), NOW + day)[0]?.days).toEqual(second[0]?.days)
+  expect(withAgents(second, at(800), NOW + day)[0]?.days[tomorrow]).toBe(16_000)
+  // One that ended before the panel saw it counts to its own day, and an ended one keeps when it ended.
+  const late = withAgents([], at(500, { status: 'completed' }), NOW + 3 * day)
+  expect(late[0]?.days).toEqual({ [today]: 500 })
+  expect(withAgents(late, at(500, { status: 'completed' }), NOW + 4 * day)[0]?.endedAt).toBe(NOW)
+  expect(withAgents(first, at(30_000, { status: 'completed' }), NOW + day)[0]?.endedAt).toBe(NOW + day)
+
+  expect([dayName(today, NOW), dayName(today, NOW + day), dayName('2026-12-02', NOW)]).toEqual(['Dziś', 'Wczoraj', '2 grudnia'])
+  expect([840, 45_230, 999_990, 1_254_000].map(short)).toEqual(['840', '45,2 tys.', '1 mln', '1,25 mln'])
 })
 
 test('an agent opens in the main view, and in the panel where the app does not show it', SLOW, async ($, on) => {
@@ -401,7 +487,7 @@ test('agents and their conversations are told right', () => {
   expect(agentOf(info('a1', { label: 'Czyta\n pliki' })).doing).toBe('Czyta pliki')
 
   const [first, second] = [agentOf(info('a1')), agentOf(info('a2'))]
-  expect(withAgents([second, first], [second]).map(agent => [agent.id, agent.status])).toEqual([['a2', 'running'], ['a1', 'done']])
+  expect(withAgents([second, first], [second], NOW).map(agent => [agent.id, agent.status])).toEqual([['a2', 'running'], ['a1', 'done']])
 
   expect(linesOf(TALK)).toEqual([
     { kind: 'asked', text: 'Znajdź błąd.' },
@@ -624,9 +710,9 @@ test('the figures read right', () => {
   expect(shortfall({ ...limit, resetsAt: NOW + 4.9 * HOUR }, NOW)).toBeUndefined()
 
   const shell = { id: 'a', kind: 'shell', title: 'a', isRunning: true }
-  expect(merge([shell], [])).toEqual([{ ...shell, isRunning: false }])
+  expect(merge([shell], [], NOW)).toEqual([{ ...shell, isRunning: false, endedAt: NOW }])
   // The engine lists a command with no word of its shell, which the panel saw as it started.
-  expect(merge([{ ...shell, shell: 'PowerShell' }], [shell])).toEqual([{ ...shell, shell: 'PowerShell' }])
+  expect(merge([{ ...shell, shell: 'PowerShell' }], [shell], NOW)).toEqual([{ ...shell, shell: 'PowerShell' }])
 })
 
 test('the picture stays well-formed and small at any width and fill', () => {

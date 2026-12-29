@@ -32,8 +32,10 @@ const LAST_OPEN = 'lastOpen'
 const LAST_ROOM = 'lastRoom'
 /** How the app answered when last asked for an agent's conversation, for when a click seems to do nothing. */
 const LAST_VIEW = 'lastView'
-/** Kept across sessions: whether the person left the agents folded. */
+/** Kept across sessions: whether the person left the agents at work folded, what has ended, and the commands. */
 const IS_FOLDED = 'isFolded'
+const IS_ENDED_FOLDED = 'isEndedFolded'
+const ARE_TASKS_FOLDED = 'areTasksFolded'
 /** How many of its newest messages an agent's conversation is read from. */
 const STEPS = 120
 
@@ -46,12 +48,17 @@ const EMPTY: Board = {
   tasks: [],
   agents: [],
   isListOpen: true,
+  areTasksOpen: true,
+  isEndedOpen: true,
+  isAllShown: false,
+  areAllTasksShown: false,
+  isAllEndedShown: false,
   live: NOBODY,
   remote: 'unknown',
   isWorking: false,
   isRefreshing: false,
 }
-const board = atom({ plugin: 'pixel-panel', key: 'board' } as const, EMPTY, { shape: 'board-7' })
+const board = atom({ plugin: 'pixel-panel', key: 'board' } as const, EMPTY, { shape: 'board-9' })
 
 const patch = ($: EngineInterface, change: Partial<Board>) => update($, board, now => ({ ...now, ...change }))
 
@@ -163,9 +170,18 @@ async function measure($: EngineInterface): Promise<void> {
   })
 }
 
+/** The readings of the agents, numbered: one overtaken by a later one is dropped, or tokens would count twice. */
+let asked = 0
+let taken = 0
+
 async function readAgents($: EngineInterface): Promise<void> {
-  const listed = (await $.agent.list()).map(agentOf)
-  await update($, board, old => ({ ...old, agents: withAgents(old.agents, listed) }))
+  const turn = (asked += 1)
+  const [listed, now] = await Promise.all([$.agent.list(), $.clock.now()])
+  if (turn < taken) {
+    return
+  }
+  taken = turn
+  await update($, board, old => ({ ...old, agents: withAgents(old.agents, listed.map(agentOf), now) }))
 }
 
 /** Reads an agent's conversation into the panel. */
@@ -266,9 +282,10 @@ async function stop($: EngineInterface, { id, title }: { id: string; title: stri
     ran => ran.deny === undefined,
     () => false,
   )
+  const now = await $.clock.now()
   await update($, board, old => ({
     ...old,
-    tasks: isStopped ? end(old.tasks, id) : old.tasks,
+    tasks: isStopped ? end(old.tasks, id, now) : old.tasks,
     note: isStopped ? undefined : `Nie udało się zatrzymać: ${title}`,
   }))
   await readAgents($)
@@ -325,7 +342,18 @@ async function showPane($: EngineInterface, pane: AppPane): Promise<void> {
 let isDue = false
 let isBegun = false
 
-/** What the person left: whether the panel was open, and whether the agents were folded. */
+/** Takes a list of running tasks as the whole of what runs. */
+async function take($: EngineInterface, running: Task[], isAll: boolean): Promise<void> {
+  const now = await $.clock.now()
+  await update($, board, old => ({ ...old, tasks: merge(old.tasks, running, now), live: isAll ? NOBODY : old.live }))
+}
+
+async function finish($: EngineInterface, id: string): Promise<void> {
+  const now = await $.clock.now()
+  await update($, board, old => ({ ...old, tasks: end(old.tasks, id, now) }))
+}
+
+/** What the person left: whether the panel was open, and which lists were folded. */
 async function recall($: EngineInterface): Promise<void> {
   if ((await myPane($)) !== undefined) {
     // It stayed up through a reload of the mod, which counts as left open.
@@ -334,7 +362,17 @@ async function recall($: EngineInterface): Promise<void> {
     isDue = (await $.store.get(IS_ON)) === true
   }
   // Nobody heard what ended while the mod was away.
-  await patch($, { live: NOBODY, isListOpen: (await $.store.get(IS_FOLDED)) !== true })
+  const [isFolded, isEndedFolded, areTasksFolded] = await Promise.all([
+    $.store.get(IS_FOLDED),
+    $.store.get(IS_ENDED_FOLDED),
+    $.store.get(ARE_TASKS_FOLDED),
+  ])
+  await patch($, {
+    live: NOBODY,
+    isListOpen: isFolded !== true,
+    isEndedOpen: isEndedFolded !== true,
+    areTasksOpen: areTasksFolded !== true,
+  })
 }
 
 /** Someone looks on. The first time everything is read and kept fresh, and later what has grown old is read again. */
@@ -496,11 +534,7 @@ export const register: Register = on => {
             isRunning: true,
           }),
         )
-      run($, update($, board, old => ({
-        ...old,
-        tasks: merge(old.tasks, running),
-        live: listed.length === 0 ? NOBODY : old.live,
-      })))
+      run($, take($, running, listed.length === 0))
     }
 
     return next(e)
@@ -509,7 +543,7 @@ export const register: Register = on => {
   on('session.receive', ($, e, next) => {
     const id = e.origin.kind === 'task-notification' ? endedTask(e.text) : undefined
     if (id !== undefined) {
-      run($, update($, board, old => ({ ...old, tasks: end(old.tasks, id) })))
+      run($, finish($, id))
     }
 
     return next(e)
@@ -544,6 +578,19 @@ export const register: Register = on => {
         run($, patch($, { isListOpen }))
         run($, $.store.set(IS_FOLDED, !isListOpen))
       },
+      toggleTasks: () => {
+        const areTasksOpen = !now.areTasksOpen
+        run($, patch($, { areTasksOpen }))
+        run($, $.store.set(ARE_TASKS_FOLDED, !areTasksOpen))
+      },
+      toggleAllTasks: () => run($, patch($, { areAllTasksShown: !now.areAllTasksShown })),
+      toggleEnded: () => {
+        const isEndedOpen = !now.isEndedOpen
+        run($, patch($, { isEndedOpen }))
+        run($, $.store.set(IS_ENDED_FOLDED, !isEndedOpen))
+      },
+      toggleAll: () => run($, patch($, { isAllShown: !now.isAllShown })),
+      toggleAllEnded: () => run($, patch($, { isAllEndedShown: !now.isAllEndedShown })),
     }
     const { talk } = now
     if (talk !== undefined) {

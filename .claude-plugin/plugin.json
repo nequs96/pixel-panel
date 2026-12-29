@@ -1,6 +1,6 @@
 {
   "name": "pixel-panel",
-  "version": "0.8.0",
+  "version": "0.10.0",
   "description": "Panel aktywności: kontekst jako rosnący las, limity 5 h i tygodniowe, agenci z modelem i poziomem rozumowania, zadania w tle, środowisko i Remote Control. /panel otwiera i zamyka.",
   "author": {
     "name": "nequs96"

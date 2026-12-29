@@ -15,6 +15,8 @@ export type Task = {
   isRunning: boolean
   /** For a command, the shell it runs in, where the panel saw it start. */
   shell?: string
+  /** When it was seen to have ended. */
+  endedAt?: number
 }
 
 /** An agent of this session, at work or not. */
@@ -30,6 +32,12 @@ export type Agent = {
   doing?: string
   status: 'running' | 'idle' | 'done' | 'failed' | 'stopped'
   startedAt: number
+  /** When it ended, for one that is done. */
+  endedAt?: number
+  /** The tokens it had used when last read. Absent before its first request is counted. */
+  total?: number
+  /** The tokens it used on each day, by the day's name: `2026-12-29`. */
+  days: Record<string, number>
 }
 
 /** A step of an agent's conversation: what it was asked, what it said, or a tool it used. */
@@ -67,8 +75,16 @@ export type Board = {
   /** What runs in the background besides agents. */
   tasks: Task[]
   agents: Agent[]
-  /** Whether the agents are listed, or folded into one line. */
+  /** Whether the agents at work are listed, or folded into one line. */
   isListOpen: boolean
+  /** The same for commands and whatever else runs. */
+  areTasksOpen: boolean
+  /** The same for what has ended. */
+  isEndedOpen: boolean
+  /** Whether a long list is shown whole: of what is at work, and of what has ended. */
+  isAllShown: boolean
+  areAllTasksShown: boolean
+  isAllEndedShown: boolean
   talk?: Talk
   /** What agents are at this moment, told by their own turns and calls: which are at work, on what. */
   live: { agents: string[]; commands: Command[] }

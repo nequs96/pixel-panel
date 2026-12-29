@@ -4,7 +4,7 @@
 //   node tools/preview.cjs            then open http://127.0.0.1:8766/?s=typowy,agenci
 //
 // s: states to draw (see STATES) · c: the pane's width in cells · t: dark or light · g: a, b or c, three
-// guesses at the sizes the app keeps to itself. /frames?s=typowy&at=0,0.5,1 stops the picture's animation.
+// guesses at the sizes the app keeps to itself. · at: seconds into the animations to stop them at. /frames?s=typowy&at=0,0.5,1 stops the picture's animation.
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -60,13 +60,15 @@ const limits = (five, week) => [
   { key: 'five_hour', label: '5 godzin', percent: five, resetsAt: Date.parse('2026-12-23T00:00:00Z'), lengthMs: 5 * 3.6e6 },
   { key: 'seven_day', label: 'Tydzień', percent: week, resetsAt: Date.parse('2026-12-29T14:00:00Z'), lengthMs: 7 * 8.64e7 },
 ]
-const agent = (id, title, model, effort, status, more) => ({ id, title, type: 'general-purpose', model, effort, status, startedAt: Number(id), ...more })
+const agent = (id, title, model, effort, status, more) => ({ id, title, type: 'general-purpose', model, effort, status, startedAt: Number(id), days: {}, ...more })
+const spent = (tokens, at = NOW) => ({ endedAt: at, days: { [new Date(at).toLocaleDateString('sv')]: tokens } })
 const AGENTS = [
-  agent('1', 'Przegląd modułu logowania', 'claude-opus-5-6', 'high', 'running'),
-  agent('2', 'Budowanie i sprawdzenie typów w całym projekcie', 'claude-sonnet-5-6', 'medium', 'running'),
-  agent('3', 'Szukanie duplikatów', 'claude-haiku-5-5', undefined, 'running', { doing: 'Czyta pliki w src/utils' }),
-  agent('4', 'Dokumentacja API', 'claude-opus-5-6', 'xhigh', 'done'),
-  agent('5', 'Testy modułu płatności', 'claude-sonnet-5-6', 'low', 'failed'),
+  agent('1', 'Przegląd modułu logowania', 'claude-opus-5-6', 'high', 'running', spent(128400)),
+  agent('2', 'Budowanie i sprawdzenie typów w całym projekcie', 'claude-sonnet-5-6', 'medium', 'running', spent(86200)),
+  agent('3', 'Szukanie duplikatów', 'claude-haiku-5-5', undefined, 'running', { ...spent(23900), doing: 'Czyta pliki w src/utils' }),
+  agent('4', 'Dokumentacja API', 'claude-opus-5-6', 'xhigh', 'done', spent(212700, NOW - 6e5)),
+  agent('5', 'Testy modułu płatności', 'claude-sonnet-5-6', 'low', 'failed', spent(31500, NOW - 9e5)),
+  agent('6', 'Porządki w stylach', 'claude-sonnet-5-6', 'medium', 'done', spent(58300, NOW - 8.64e7)),
 ]
 const COMMANDS = [
   { id: 'c1', agentId: '1', title: 'Uruchom testy jednostkowe', shell: 'bash' },
@@ -74,13 +76,15 @@ const COMMANDS = [
   { id: 'c3', agentId: '2', title: 'Sprawdź typy', shell: 'bash' },
 ]
 const base = {
-  now: NOW, overhead: { tools: 47167, rules: 24992 }, plan: 'Max', tasks: [], agents: [], isListOpen: true, live: { agents: [], commands: [] },
+  now: NOW, overhead: { tools: 47167, rules: 24992 }, plan: 'Max', tasks: [], agents: [], isListOpen: true, areTasksOpen: true, areAllTasksShown: false, isEndedOpen: true, isAllShown: false, isAllEndedShown: false, live: { agents: [], commands: [] },
   folder: '/praca/sklep-internetowy', model: 'claude-opus-5-6', effort: 'max', permissionMode: 'auto', remote: 'off',
-  isWorking: false, isRefreshing: false, refreshedAt: NOW, context: { used: 345120, size: 1e6, before: 0 }, limits: limits(22, 17), columns: 39,
+  isWorking: false, isRefreshing: false, refreshedAt: NOW, context: { used: 345120, size: 1e6, before: 0 }, limits: limits(22, 17), columns: 36,
 }
 const git = { branch: 'main', files: 3, added: 42, removed: 7 }
-const shell = { id: 's1', kind: 'shell', title: 'Serwer podglądu', isRunning: true }
-const busy = { ...base, context: { used: 402300, size: 1e6, before: 395000 }, limits: limits(31, 18), isWorking: true, agents: AGENTS, live: { agents: ['1', '2', '3'], commands: COMMANDS }, tasks: [shell] }
+const shell = { id: 's1', kind: 'shell', title: 'Symulacja Monte Carlo', isRunning: true }
+const old = { id: 's0', kind: 'shell', title: 'Pobranie zależności', isRunning: false, endedAt: NOW - 1.2e6 }
+const many = (count, status, first) => Array.from({ length: count }, (_, i) => agent(String(first + i), `Zadanie numer ${i + 1}`, 'claude-opus-5-6', 'high', status, spent(20000 + i * 1000, NOW - i * 6e6)))
+const busy = { ...base, context: { used: 402300, size: 1e6, before: 395000 }, limits: limits(31, 18), isWorking: true, agents: AGENTS, live: { agents: ['1', '2', '3'], commands: COMMANDS }, tasks: [shell, old] }
 const LINES = [
   { kind: 'asked', text: 'Przejrzyj moduł logowania w src/auth i znajdź błędy w obsłudze sesji. Uruchom testy i opisz, co trzeba poprawić, z odwołaniami do plików i linii.' },
   { kind: 'said', text: 'Zaczynam od struktury modułu i testów.' },
@@ -93,7 +97,9 @@ const LINES = [
 const STATES = {
   typowy: base,
   agenci: busy,
-  zwinieci: { ...busy, isListOpen: false },
+  zwinieci: { ...busy, isListOpen: false, areTasksOpen: false, isEndedOpen: false },
+  duzo: { ...busy, agents: [...many(9, 'running', 20), ...many(16, 'done', 40)] },
+  wszystkie: { ...busy, isAllShown: true, isAllEndedShown: true, agents: [...many(9, 'running', 20), ...many(16, 'done', 40)] },
   widok: { ...busy, viewed: '1' },
   windows: { ...busy, folder: 'C:\\praca\\sklep-internetowy', live: { ...busy.live, commands: COMMANDS.map(one => ({ ...one, shell: 'PowerShell' })) }, tasks: [{ ...shell, shell: 'PowerShell' }] },
   rozmowa: { ...busy, talk: { agentId: '1', lines: LINES } },
@@ -118,7 +124,8 @@ const KEY = { promptBorder: 'var(--line)', text: 'var(--fg)', success: 'var(--su
 const color = c => KEY[c] ?? c
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
-function drawer(G) {
+function drawer(G, at) {
+  const still = svg => (at === null ? svg : svg.replace('</svg>', `<style>*{animation-delay:-${Number(at)}s !important;animation-play-state:paused !important}</style></svg>`))
   const space = (v, axis) => (typeof v === 'number' ? v * G.cell[axis] : G.step[v])
   const size = (v, axis) => (typeof v === 'number' ? `${v * G.cell[axis]}px` : v)
   const box = p => {
@@ -156,14 +163,14 @@ function drawer(G) {
       case 'Markdown': return `<div>${esc(p.text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code style="background:var(--btn);padding:1px 4px;border-radius:4px;font-size:12px">$1</code>')}</div>`
       case 'Svg': {
         const own = Number(/width="([\d.]+)"/.exec(p.source)[1])
-        return `<img alt="" style="display:block;${p.width ? `width:${p.width}px;height:${p.height}px;flex-shrink:0` : `width:min(100%,${own}px);height:auto`}" src="data:image/svg+xml,${encodeURIComponent(p.source)}">`
+        return `<img alt="" style="display:block;${p.width ? `width:${p.width}px;height:${p.height}px;flex-shrink:0` : `width:min(100%,${own}px);height:auto`}" src="data:image/svg+xml,${encodeURIComponent(still(p.source))}">`
       }
       default: return `<div style="color:red">${node.type}?</div>`
     }
   }
 }
 
-const act = Object.fromEntries(['show', 'switchRemote', 'stop', 'stopAgent', 'refresh', 'open', 'toMain', 'back', 'toggleAgents'].map(name => [name, () => {}]))
+const act = Object.fromEntries(['show', 'switchRemote', 'stop', 'stopAgent', 'refresh', 'open', 'toMain', 'back', 'toggleAgents', 'toggleEnded', 'toggleAll', 'toggleAllEnded', 'toggleTasks', 'toggleAllTasks'].map(name => [name, () => {}]))
 http
   .createServer((req, res) => {
     const url = new URL(req.url, 'http://x')
@@ -173,7 +180,7 @@ http
     res.setHeader('content-type', 'text/html; charset=utf-8')
     try {
       const view = load()
-      const draw = drawer(G)
+      const draw = drawer(G, q.get('at'))
       const tree = name => {
         const { columns, isCard, viewed, ...board } = STATES[name]
         const cells = Number(q.get('c') ?? columns)
