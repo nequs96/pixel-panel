@@ -1,0 +1,11 @@
+{
+  "name": "pixel-panel",
+  "version": "0.8.0",
+  "description": "Panel aktywności: kontekst jako rosnący las, limity 5 h i tygodniowe, agenci z modelem i poziomem rozumowania, zadania w tle, środowisko i Remote Control. /panel otwiera i zamyka.",
+  "author": {
+    "name": "nequs96"
+  },
+  "homepage": "https://github.com/nequs96/pixel-panel",
+  "repository": "https://github.com/nequs96/pixel-panel",
+  "types": "./types/index.d.ts"
+}

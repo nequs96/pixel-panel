@@ -1,0 +1,14 @@
+{
+  "name": "pixel-panel",
+  "description": "Panel aktywności do Claude Code: kontekst jako pikselowy las, limity, agenci i zadania w tle.",
+  "owner": {
+    "name": "nequs96"
+  },
+  "plugins": [
+    {
+      "name": "pixel-panel",
+      "source": "./",
+      "description": "Panel aktywności: kontekst jako rosnący las, limity 5 h i tygodniowe, agenci z modelem i poziomem rozumowania, zadania w tle, środowisko i Remote Control. /panel otwiera i zamyka."
+    }
+  ]
+}
